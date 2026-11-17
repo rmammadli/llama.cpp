@@ -9363,6 +9363,19 @@ namespace /* anonymous */ {
 extern struct ggml_backend_device_i ggml_backend_opencl_device_i;
 }
 
+// Device discovery must not kill the process. A vendor driver that returns an
+// error would otherwise abort while the chat screen is opening.
+#undef CL_CHECK
+#define CL_CHECK(err)                                               \
+    do {                                                            \
+        cl_int err_ = (err);                                        \
+        if (err_ != CL_SUCCESS) {                                   \
+            GGML_LOG_ERROR("ggml_opencl: %s error %d at %s:%d\n",  \
+                #err, err_, __FILE__, __LINE__);                    \
+            return found_devices;                                   \
+        }                                                           \
+    } while (0)
+
 // Look for available and suitable devices.
 static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_reg * reg) {
     std::vector<ggml_backend_device> found_devices;
@@ -9405,6 +9418,9 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
         GGML_LOG_ERROR("ggml_opencl: platform IDs not available.\n");
         return found_devices;
     }
+    if (n_platforms > NPLAT) {
+        n_platforms = NPLAT;
+    }
 
     for (unsigned i = 0; i < n_platforms; i++) {
         struct cl_platform * p = &platforms[i];
@@ -9419,6 +9435,14 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
             p->n_devices = 0;
         } else {
             CL_CHECK(clGetDeviceIDsError);
+        }
+        if (p->n_devices > NDEV) {
+            p->n_devices = NDEV;
+        }
+        if (n_devices >= NDEV) {
+            p->n_devices = 0;
+        } else if (n_devices + p->n_devices > NDEV) {
+            p->n_devices = NDEV - n_devices;
         }
         p->devices = p->n_devices > 0 ? &devices[n_devices] : NULL;
         p->default_device = NULL;
@@ -9466,7 +9490,7 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
         cl_platform* platform = &platforms[user_platform_number];
         if ((unsigned)user_device_number >= platform->n_devices) {
             GGML_LOG_ERROR("ggml_opencl: invalid device number %d\n", user_device_number);
-            exit(1);
+            return found_devices;
         }
         default_device      = &platform->devices[user_device_number];
         candidate_devices   = platform->devices;
@@ -9484,7 +9508,7 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
             }
             if (user_platform_number == -1) {
                 GGML_LOG_ERROR("ggml_opencl: no platform matching '%s' was found.\n", user_platform_string);
-                exit(1);
+                return found_devices;
             }
         }
 
@@ -9495,7 +9519,7 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
         default_device                    = p->default_device;
         if (n_candidate_devices == 0) {
             GGML_LOG_ERROR("ggml_opencl: selected platform '%s' does not have any devices.\n", p->name);
-            exit(1);
+            return found_devices;
         }
 
         if (user_device_number == -1 && user_device_string != NULL && user_device_string[0] != 0) {
@@ -9508,7 +9532,7 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
             }
             if (user_device_number == -1) {
                 GGML_LOG_ERROR("ggml_opencl: no device matching '%s' was found.\n", user_device_string);
-                exit(1);
+                return found_devices;
             }
         }
         if (user_device_number != -1) {
@@ -9517,14 +9541,18 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
             default_device      = &candidate_devices[0];
         }
 
-        GGML_ASSERT(n_candidate_devices > 0);
+        if (n_candidate_devices == 0 || candidate_devices == nullptr) {
+            return found_devices;
+        }
 
         if (default_device == NULL) {
             default_device = &candidate_devices[0];
         }
     }
 
-    GGML_ASSERT(n_candidate_devices != 0 && candidate_devices);
+    if (n_candidate_devices == 0 || candidate_devices == nullptr) {
+        return found_devices;
+    }
 
     // Put the default device in front.
     for (unsigned i = 1; i < n_candidate_devices; i++) {
@@ -9592,6 +9620,17 @@ static std::vector<ggml_backend_device> ggml_opencl_probe_devices(ggml_backend_r
 
     return found_devices;
 }
+
+#undef CL_CHECK
+#define CL_CHECK(err)                                               \
+    do {                                                            \
+        cl_int err_ = (err);                                        \
+        if (err_ != CL_SUCCESS) {                                   \
+            GGML_LOG_ERROR("ggml_opencl: %s error %d at %s:%d\n",  \
+                #err, err_, __FILE__, __LINE__);                    \
+            GGML_ASSERT(0);                                         \
+        }                                                           \
+    } while (0)
 
 static void ggml_opencl_print_backend_info(ggml_backend_opencl_device_context * dev_ctx) {
     GGML_ASSERT(dev_ctx);
