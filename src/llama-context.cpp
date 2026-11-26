@@ -18,6 +18,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -647,8 +648,16 @@ llama_context::llama_context(
 }
 
 llama_context::~llama_context() {
-    // wait for any pending asynchronous copies into the output buffers before they are freed
-    synchronize();
+    // wait for any pending asynchronous copies into the output buffers before they are freed.
+    // Vulkan reports a lost device by throwing. This destructor is noexcept, so that
+    // exception would abort the process while the context is freed.
+    try {
+        synchronize();
+    } catch (const std::exception & err) {
+        LLAMA_LOG_ERROR("%s: synchronize failed: %s\n", __func__, err.what());
+    } catch (...) {
+        LLAMA_LOG_ERROR("%s: synchronize failed\n", __func__);
+    }
 
     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
     if (!model.no_alloc() && !opt_ctx) {
