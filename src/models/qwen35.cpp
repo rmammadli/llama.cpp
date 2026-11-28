@@ -262,6 +262,12 @@ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen35::graph::build_qkvz(
         return { qkv_mixed, z };
     }
 
+    // A trunk marked optional (MTP-only or a truncated file) loads with these
+    // weights absent. Multiplying a null tensor aborts the process.
+    if (!model.layers[il].wqkv || !model.layers[il].wqkv_gate) {
+        throw std::runtime_error("qwen35: linear attention layer is missing attn_qkv weights");
+    }
+
     ggml_tensor * qkv_mixed = build_lora_mm(model.layers[il].wqkv, input, model.layers[il].wqkv_s);
     qkv_mixed = ggml_reshape_3d(ctx0, qkv_mixed, qkv_mixed->ne[0], n_seq_tokens, n_seqs);
     cb(qkv_mixed, "linear_attn_qkv_mixed", il);
